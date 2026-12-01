@@ -1,3 +1,5 @@
+import base64
+from contextlib import closing
 from datetime import datetime, timezone
 import json
 import logging
@@ -84,7 +86,7 @@ class AnalyticsStore:
         return conn
 
     def init_db(self) -> None:
-        with self.get_connection() as conn:
+        with closing(self.get_connection()) as conn:
             conn.executescript(SCHEMA_SQL)
             conn.commit()
 
@@ -103,7 +105,7 @@ class AnalyticsStore:
             topic, kafka_partition, kafka_offset, kafka_key, reason, raw_payload_base64, rejected_at_utc
         ) VALUES (?, ?, ?, ?, ?, ?, ?);
         """
-        with self.get_connection() as conn:
+        with closing(self.get_connection()) as conn:
             conn.execute(sql, (topic, partition, offset, key, reason, raw_payload_b64, now_utc))
             conn.commit()
         return True
@@ -122,16 +124,120 @@ class AnalyticsStore:
             True if event was newly applied.
             False if event was a duplicate (metrics unchanged).
         """
-        # TODO: Học viên hoàn thiện logic giao dịch SQLite:
-        # 1. Bắt đầu transaction (BEGIN IMMEDIATE)
-        # 2. Deduplication: Kiểm tra xem event_id đã tồn tại trong processed_events chưa
-        # 3. Ghi vào processed_events
-        # 4. Ghi nhận customer_id vào customer_minute_activity
-        # 5. UPSERT chỉ số vào minute_metrics (ON CONFLICT(window_start_utc) DO UPDATE)
-        # 6. Commit transaction
-        raise NotImplementedError("Học viên cần triển khai hàm process_event_transactional")
+        event_id = event["event_id"]
+        event_type = event["event_type"]
+        event_time = event["event_time"]
+        customer_id = event["customer_id"]
+
+        # Mỗi loại event làm tăng KPI khác nhau (tính TRƯỚC khi mở transaction)
+        if event_type == "OrderCreated":
+            total_amount = event["total_amount"]
+            if isinstance(total_amount, bool) or not isinstance(total_amount, int):
+                raise ValueError("total_amount must be an integer (VND)")
+            order_inc, value_inc, view_inc = 1, total_amount, 0
+        elif event_type == "ProductViewed":
+            order_inc, value_inc, view_inc = 0, 0, 1
+        else:
+            raise ValueError(f"Unsupported event_type: {event_type!r}")
+
+        # JSON chuẩn hóa (sắp xếp key) để so sánh nội dung giữa lần đầu và lần replay
+        payload_json = json.dumps(event, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        now_utc = datetime.now(timezone.utc).isoformat()
+
+        conn = self.get_connection()
+        conn.isolation_level = None  # tự quản lý transaction bằng BEGIN/COMMIT/ROLLBACK
+        try:
+            # 1. BEGIN IMMEDIATE: giành khóa ghi ngay, writer khác phải chờ (không bị lỗi giữa chừng)
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                # 2. Deduplication: event_id đã được áp dụng chưa?
+                existing = conn.execute(
+                    "SELECT payload_json FROM processed_events WHERE event_id = ?;",
+                    (event_id,),
+                ).fetchone()
+
+                if existing is not None:
+                    if existing["payload_json"] == payload_json:
+                        # Cùng ID, cùng nội dung -> replay: không đổi KPI
+                        logger.info(
+                            "[DUPLICATE] event_id=%s at [%s:%d@%d] ignored (replay).",
+                            event_id, topic, partition, offset,
+                        )
+                    else:
+                        # Cùng ID nhưng nội dung khác -> lỗi chất lượng dữ liệu, KHÔNG áp dụng
+                        logger.warning(
+                            "[CONFLICT] event_id=%s at [%s:%d@%d] has different content.",
+                            event_id, topic, partition, offset,
+                        )
+                        raw_b64 = base64.b64encode(payload_json.encode("utf-8")).decode("ascii")
+                        conn.execute(
+                            """
+                            INSERT OR IGNORE INTO rejected_events (
+                                topic, kafka_partition, kafka_offset, kafka_key,
+                                reason, raw_payload_base64, rejected_at_utc
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?);
+                            """,
+                            (
+                                topic, partition, offset, None,
+                                f"DATA_QUALITY_CONFLICT: event_id {event_id} already exists with different content",
+                                raw_b64, now_utc,
+                            ),
+                        )
+                    conn.execute("COMMIT")
+                    return False
+
+                # 3. Ghi dấu event đã xử lý (PRIMARY KEY event_id là chốt chặn cuối cùng)
+                conn.execute(
+                    """
+                    INSERT INTO processed_events (
+                        event_id, event_type, event_time_utc, window_start_utc, customer_id,
+                        topic, kafka_partition, kafka_offset, payload_json, created_at_utc
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                    """,
+                    (
+                        event_id, event_type, event_time, window_utc, customer_id,
+                        topic, partition, offset, payload_json, now_utc,
+                    ),
+                )
+
+                # 4. Khách hàng hoạt động trong cửa sổ (PK kép tự loại trùng)
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO customer_minute_activity
+                        (window_start_utc, customer_id, first_seen_utc)
+                    VALUES (?, ?, ?);
+                    """,
+                    (window_utc, customer_id, event_time),
+                )
+
+                # 5. UPSERT: cửa sổ chưa có thì tạo, đã có thì cộng dồn
+                conn.execute(
+                    """
+                    INSERT INTO minute_metrics (
+                        window_start_utc, order_count, created_order_value_vnd,
+                        product_view_count, updated_at_utc
+                    ) VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(window_start_utc) DO UPDATE SET
+                        order_count = order_count + excluded.order_count,
+                        created_order_value_vnd = created_order_value_vnd + excluded.created_order_value_vnd,
+                        product_view_count = product_view_count + excluded.product_view_count,
+                        updated_at_utc = excluded.updated_at_utc;
+                    """,
+                    (window_utc, order_inc, value_inc, view_inc, now_utc),
+                )
+
+                # 6. COMMIT: bốn thao tác trên cùng thành công hoặc cùng không có gì
+                conn.execute("COMMIT")
+                return True
+            except Exception:
+                # Có lỗi bất kỳ -> hoàn tác toàn bộ rồi ném lỗi lên để consumer KHÔNG commit Kafka
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+                raise
+        finally:
+            conn.close()
 
     def get_dashboard_metrics(self) -> List[Dict[str, Any]]:
-        with self.get_connection() as conn:
+        with closing(self.get_connection()) as conn:
             cursor = conn.execute("SELECT * FROM dashboard_minute ORDER BY window_start_utc ASC;")
             return [dict(row) for row in cursor.fetchall()]
