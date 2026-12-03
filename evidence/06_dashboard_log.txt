@@ -1,0 +1,30 @@
+de-dashboard  | 2026-12-03 10:04:30.279 Please replace `use_container_width` with `width`.
+de-dashboard  | 
+de-dashboard  | `use_container_width` will be removed after 2025-12-31.
+de-dashboard  | 
+de-dashboard  | For `use_container_width=True`, use `width='stretch'`. For `use_container_width=False`, use `width='content'` or specify an integer width.
+de-dashboard  | 2026-12-03 10:04:30.283 Please replace `use_container_width` with `width`.
+de-dashboard  | 
+de-dashboard  | `use_container_width` will be removed after 2025-12-31.
+de-dashboard  | 
+de-dashboard  | For `use_container_width=True`, use `width='stretch'`. For `use_container_width=False`, use `width='content'`.
+de-dashboard  | 2026-12-03 10:04:35.276 Please replace `use_container_width` with `width`.
+de-dashboard  | 
+de-dashboard  | `use_container_width` will be removed after 2025-12-31.
+de-dashboard  | 
+de-dashboard  | For `use_container_width=True`, use `width='stretch'`. For `use_container_width=False`, use `width='content'` or specify an integer width.
+de-dashboard  | 2026-12-03 10:04:35.279 Please replace `use_container_width` with `width`.
+de-dashboard  | 
+de-dashboard  | `use_container_width` will be removed after 2025-12-31.
+de-dashboard  | 
+de-dashboard  | For `use_container_width=True`, use `width='stretch'`. For `use_container_width=False`, use `width='content'`.
+de-dashboard  | 2026-12-03 10:04:40.303 Please replace `use_container_width` with `width`.
+de-dashboard  | 
+de-dashboard  | `use_container_width` will be removed after 2025-12-31.
+de-dashboard  | 
+de-dashboard  | For `use_container_width=True`, use `width='stretch'`. For `use_container_width=False`, use `width='content'` or specify an integer width.
+de-dashboard  | 2026-12-03 10:04:40.311 Please replace `use_container_width` with `width`.
+de-dashboard  | 
+de-dashboard  | `use_container_width` will be removed after 2025-12-31.
+de-dashboard  | 
+de-dashboard  | For `use_container_width=True`, use `width='stretch'`. For `use_container_width=False`, use `width='content'`.

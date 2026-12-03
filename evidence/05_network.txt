@@ -1,0 +1,71 @@
+[
+    {
+        "Name": "data-network",
+        "Id": "496dfaa5401f2fb8e4d707d8b9490115804f88cafaa1c642e76fe64a2159e4bd",
+        "Created": "2026-12-03T09:42:34.650968816Z",
+        "Scope": "local",
+        "Driver": "bridge",
+        "EnableIPv4": true,
+        "EnableIPv6": false,
+        "IPAM": {
+            "Driver": "default",
+            "Options": null,
+            "Config": [
+                {
+                    "Subnet": "172.24.0.0/16",
+                    "Gateway": "172.24.0.1"
+                }
+            ]
+        },
+        "Internal": false,
+        "Attachable": false,
+        "Ingress": false,
+        "ConfigFrom": {
+            "Network": ""
+        },
+        "ConfigOnly": false,
+        "Options": {
+            "com.docker.network.enable_ipv4": "true",
+            "com.docker.network.enable_ipv6": "false"
+        },
+        "Labels": {
+            "com.docker.compose.config-hash": "09d6326c83d30458610828c1012b17ae837eac4c481fb52288e72d8b0a3ca3de",
+            "com.docker.compose.network": "default",
+            "com.docker.compose.project": "bk-fintech-realtime-platform-starter",
+            "com.docker.compose.version": "5.4.0"
+        },
+        "Containers": {
+            "32fae4918dcc45a3afadef43185bec490c8b97fb3f02402ea050b64b5bfbde99": {
+                "Name": "de-dashboard",
+                "EndpointID": "7aab49d59da431a4e7048ae3ac73204d20e449dfea69e0284d6d7be8a644f66d",
+                "MacAddress": "3a:11:7c:fc:ef:56",
+                "IPv4Address": "172.24.0.5/16",
+                "IPv6Address": ""
+            },
+            "41d451c70d3b40d27417ea1c20e33dc7c601bc438958466ec6268bdb3fea279d": {
+                "Name": "kafka",
+                "EndpointID": "7c21d69099678c10fe06785d8ccca61f2cdab15f86814ab960fe3797816aabee",
+                "MacAddress": "c2:94:d1:c6:d6:3b",
+                "IPv4Address": "172.24.0.2/16",
+                "IPv6Address": ""
+            },
+            "74c43c482b5f1cc498e55042dab2912eab3b2f80f9e4f589f0f301148b826969": {
+                "Name": "de-analytics",
+                "EndpointID": "b176718c86c2c3c5edc48757b6195a7d7571a7041199db0c270d0aa9aa16acb7",
+                "MacAddress": "a2:09:22:88:70:5d",
+                "IPv4Address": "172.24.0.3/16",
+                "IPv6Address": ""
+            }
+        },
+        "Status": {
+            "IPAM": {
+                "Subnets": {
+                    "172.24.0.0/16": {
+                        "IPsInUse": 6,
+                        "DynamicIPsAvailable": 65530
+                    }
+                }
+            }
+        }
+    }
+]

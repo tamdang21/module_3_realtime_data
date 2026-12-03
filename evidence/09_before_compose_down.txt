@@ -1,0 +1,4 @@
+NAME           IMAGE                                            COMMAND                  SERVICE     CREATED       STATUS                    PORTS
+de-analytics   bk-fintech-realtime-platform-starter-analytics   "python -m src.analy…"   analytics   2 hours ago   Up 2 minutes              127.0.0.1:9108->9108/tcp
+de-dashboard   bk-fintech-realtime-platform-starter-dashboard   "streamlit run src/d…"   dashboard   2 hours ago   Up 12 minutes             127.0.0.1:8501->8501/tcp
+kafka          apache/kafka:4.4.0                               "/__cacert_entrypoin…"   kafka       2 hours ago   Up 10 minutes (healthy)   0.0.0.0:9092->9092/tcp, [::]:9092->9092/tcp

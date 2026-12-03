@@ -1,0 +1,7 @@
+NAME                                                       IMAGE                                            COMMAND                  SERVICE             CREATED          STATUS                      PORTS
+bk-fintech-realtime-platform-starter-kafka-volume-init-1   apache/kafka:4.4.0                               "/bin/sh -ec 'chown …"   kafka-volume-init   21 minutes ago   Exited (0) 2 minutes ago    
+de-analytics                                               bk-fintech-realtime-platform-starter-analytics   "python -m src.analy…"   analytics           21 minutes ago   Up 21 minutes               127.0.0.1:9108->9108/tcp
+de-dashboard                                               bk-fintech-realtime-platform-starter-dashboard   "streamlit run src/d…"   dashboard           3 minutes ago    Up 2 minutes                127.0.0.1:8501->8501/tcp
+de-publisher                                               bk-fintech-realtime-platform-starter-publisher   "python -m src.simul…"   publisher           21 minutes ago   Exited (0) 21 minutes ago   
+kafka                                                      apache/kafka:4.4.0                               "/__cacert_entrypoin…"   kafka               21 minutes ago   Up 21 minutes (healthy)     0.0.0.0:9092->9092/tcp, [::]:9092->9092/tcp
+kafka-init-topics                                          apache/kafka:4.4.0                               "/bin/bash -ec 'echo…"   init-topics         21 minutes ago   Exited (0) 2 minutes ago    

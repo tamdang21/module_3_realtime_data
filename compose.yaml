@@ -303,3 +303,6 @@ volumes:
     name: bk_fintech_prometheus_data
   grafana-data:
     name: bk_fintech_grafana_data
+networks:
+  default:
+    name: data-network  

@@ -1,0 +1,185 @@
+name: bk-fintech-realtime-platform-starter
+services:
+  analytics:
+    build:
+      context: C:\Users\User\Documents\AI_DE_HUst\DE-Module-03-Realtime-Data-Platform-Deployment-main\bk-fintech-realtime-platform-starter
+      dockerfile: Dockerfile
+    command:
+      - python
+      - -m
+      - src.analytics.analytics_consumer
+    container_name: de-analytics
+    depends_on:
+      init-topics:
+        condition: service_completed_successfully
+        required: true
+      kafka:
+        condition: service_healthy
+        required: true
+    environment:
+      KAFKA_ACTIVITY_TOPIC: customer-activity-events
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      KAFKA_GROUP_ID: realtime-analytics-v1
+      KAFKA_ORDER_TOPIC: order-events
+      METRICS_PORT: "9108"
+      SQLITE_PATH: /data/realtime_analytics.db
+    networks:
+      default: null
+    ports:
+      - mode: ingress
+        host_ip: 127.0.0.1
+        target: 9108
+        published: "9108"
+        protocol: tcp
+    restart: on-failure
+    volumes:
+      - type: volume
+        source: analytics-data
+        target: /data
+        volume: {}
+  dashboard:
+    build:
+      context: C:\Users\User\Documents\AI_DE_HUst\DE-Module-03-Realtime-Data-Platform-Deployment-main\bk-fintech-realtime-platform-starter
+      dockerfile: Dockerfile
+    command:
+      - streamlit
+      - run
+      - src/dashboard/app.py
+      - --server.port=8501
+      - --server.address=0.0.0.0
+    container_name: de-dashboard
+    depends_on:
+      analytics:
+        condition: service_started
+        required: true
+    environment:
+      SQLITE_PATH: /data/realtime_analytics.db
+    networks:
+      default: null
+    ports:
+      - mode: ingress
+        host_ip: 127.0.0.1
+        target: 8501
+        published: "8501"
+        protocol: tcp
+    restart: on-failure
+    volumes:
+      - type: volume
+        source: analytics-data
+        target: /data
+        read_only: true
+        volume: {}
+  init-topics:
+    command:
+      - |
+        echo 'Initializing Kafka topics...'
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic order-events --partitions 3 --replication-factor 1
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic customer-activity-events --partitions 3 --replication-factor 1
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic lab3-order-events --partitions 3 --replication-factor 1
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic lab3-activity-events --partitions 3 --replication-factor 1
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic lab6-order-events --partitions 3 --replication-factor 1
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic lab6-activity-events --partitions 3 --replication-factor 1
+        echo 'Topics ready.'
+    container_name: kafka-init-topics
+    depends_on:
+      kafka:
+        condition: service_healthy
+        required: true
+    entrypoint:
+      - /bin/bash
+      - -ec
+    image: apache/kafka:4.4.0
+    networks:
+      default: null
+    restart: 'no'
+  kafka:
+    container_name: kafka
+    depends_on:
+      kafka-volume-init:
+        condition: service_completed_successfully
+        required: true
+    environment:
+      CLUSTER_ID: 4L622nShTUiTwyMV46SwWQ
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,EXTERNAL://localhost:9092
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:29093
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:29092,CONTROLLER://0.0.0.0:29093,EXTERNAL://0.0.0.0:9092
+      KAFKA_LOG_DIRS: /tmp/kraft-combined-logs
+      KAFKA_LOG_RETENTION_HOURS: "24"
+      KAFKA_NODE_ID: "1"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+    hostname: kafka
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list
+          || exit 1
+      timeout: 5s
+      interval: 10s
+      retries: 5
+      start_period: 15s
+    image: apache/kafka:4.4.0
+    networks:
+      default: null
+    ports:
+      - mode: ingress
+        target: 9092
+        published: "9092"
+        protocol: tcp
+    volumes:
+      - type: volume
+        source: kafka-data
+        target: /tmp/kraft-combined-logs
+        volume: {}
+  kafka-volume-init:
+    command:
+      - chown -R 1000:1000 /tmp/kraft-combined-logs
+    entrypoint:
+      - /bin/sh
+      - -ec
+    image: apache/kafka:4.4.0
+    networks:
+      default: null
+    restart: 'no'
+    user: '0:0'
+    volumes:
+      - type: volume
+        source: kafka-data
+        target: /tmp/kraft-combined-logs
+        volume: {}
+  publisher:
+    build:
+      context: C:\Users\User\Documents\AI_DE_HUst\DE-Module-03-Realtime-Data-Platform-Deployment-main\bk-fintech-realtime-platform-starter
+      dockerfile: Dockerfile
+    command:
+      - python
+      - -m
+      - src.simulators.publish_fixture
+      - --file
+      - fixtures/module6_buoi2_events.jsonl
+    container_name: de-publisher
+    depends_on:
+      init-topics:
+        condition: service_completed_successfully
+        required: true
+      kafka:
+        condition: service_healthy
+        required: true
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+    networks:
+      default: null
+networks:
+  default:
+    name: data-network
+volumes:
+  analytics-data:
+    name: bk_fintech_analytics_data
+  kafka-data:
+    name: bk_fintech_kafka_data
