@@ -2,7 +2,8 @@ import argparse
 from datetime import datetime, timezone
 import logging
 import os
-from typing import Any, Dict, List
+import re
+from typing import Any, Dict, List, Optional
 import boto3
 from botocore.client import Config
 import clickhouse_connect
@@ -12,6 +13,63 @@ from src.common.validation import validate_order_created, validate_product_viewe
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("warehouse_loader")
+
+# Key dạng: .../topic=<topic>/dt=<date>/partition=<p>/offset=<o>.json
+KEY_PATTERN = re.compile(
+    r"topic=(?P<topic>[^/]+)/(?:dt=[^/]+/)?partition=(?P<partition>\d+)/offset=(?P<offset>\d+)\.json$"
+)
+
+# Khớp với init.sql (loaded_at_utc có DEFAULT nên không cần insert).
+ORDER_COLUMNS = [
+    "event_id", "event_time", "order_id", "customer_id", "total_amount", "currency",
+    "kafka_topic", "kafka_partition", "kafka_offset",
+]
+PRODUCT_VIEW_COLUMNS = [
+    "event_id", "event_time", "customer_id", "product_id", "session_id", "device_type",
+    "kafka_topic", "kafka_partition", "kafka_offset",
+]
+
+
+def _parse_event_time(value: Any) -> datetime:
+    """ISO-8601 -> datetime UTC (naive coi như UTC). Raise ValueError nếu sai."""
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("event_time missing")
+    text = value.strip()
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
+    dt = datetime.fromisoformat(text)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc).replace(tzinfo=None)  # ClickHouse DateTime: UTC naive
+
+
+def _to_uint(value: Any) -> int:
+    """total_amount là UInt64: ép về int không âm. Raise ValueError nếu sai."""
+    if isinstance(value, bool) or value is None:
+        raise ValueError(f"invalid amount: {value!r}")
+    num = int(value)
+    if num < 0:
+        raise ValueError(f"negative amount: {num}")
+    return num
+
+
+def _first(event: Dict[str, Any], *names: str) -> Any:
+    """Lấy field đầu tiên có giá trị trong danh sách tên (hỗ trợ tên cũ/mới)."""
+    for name in names:
+        val = _field(event, name)
+        if val is not None:
+            return val
+    return None
+
+
+def _field(event: Dict[str, Any], name: str) -> Any:
+    """Lấy field ở top-level, nếu không có thì tìm trong event['payload']."""
+    if name in event:
+        return event[name]
+    payload = event.get("payload")
+    if isinstance(payload, dict):
+        return payload.get(name)
+    return None
 
 
 class WarehouseLoader:
@@ -49,14 +107,80 @@ class WarehouseLoader:
             password=clickhouse_password,
         )
 
+    def _iter_keys(self, prefix: str):
+        paginator = self.s3_client.get_paginator("list_objects_v2")
+        for page in paginator.paginate(Bucket=self.bucket_name, Prefix=prefix):
+            for obj in page.get("Contents", []):
+                key = obj["Key"]
+                if key.endswith(".json"):
+                    yield key
+
+    def _build_row(self, event: Dict[str, Any], topic: str, partition: int, offset: int):
+        """Trả về (table, row). Raise ValueError nếu event sai schema/loại không hỗ trợ."""
+        event_type = event.get("event_type")
+        event_time = _parse_event_time(_field(event, "event_time"))
+        source = [topic, partition, offset]
+
+        if event_type == "OrderCreated":
+            validate_order_created(event)
+            row = [
+                _field(event, "event_id"), event_time, _field(event, "order_id"),
+                _first(event, "customer_id", "user_id"),
+                _to_uint(_field(event, "total_amount")), _field(event, "currency"),
+                *source,
+            ]
+            return "orders", row
+        if event_type == "ProductViewed":
+            validate_product_viewed(event)
+            row = [
+                _field(event, "event_id"), event_time,
+                _first(event, "customer_id", "user_id"), _field(event, "product_id"),
+                _first(event, "session_id") or "", _first(event, "device_type") or "",
+                *source,
+            ]
+            return "product_views", row
+        raise ValueError(f"unsupported event_type: {event_type!r}")
+
     def load_from_prefix(self, prefix: str = "raw/") -> Dict[str, int]:
-        # TODO: Học viên hoàn thiện logic đọc S3 và nạp vào ClickHouse:
-        # Lỗi đọc S3/ClickHouse phải làm job thất bại để chạy lại; chỉ bỏ qua event sai schema.
-        # 1. Liệt kê các object S3 theo prefix
-        # 2. Đọc payload bytes và metadata nguồn (Kafka topic, partition, offset)
-        # 3. Validate dữ liệu theo từng event_type (OrderCreated / ProductViewed)
-        # 4. Insert batch vào ClickHouse bảng analytics.orders hoặc analytics.product_views
-        raise NotImplementedError("Học viên cần triển khai hàm load_from_prefix")
+        stats = {"scanned": 0, "orders": 0, "product_views": 0, "skipped_invalid": 0}
+        batches: Dict[str, List[list]] = {"orders": [], "product_views": []}
+
+        for key in self._iter_keys(prefix):
+            stats["scanned"] += 1
+
+            # Lỗi đọc S3 (kể cả ClientError) KHÔNG bắt -> job fail để chạy lại.
+            body = self.s3_client.get_object(Bucket=self.bucket_name, Key=key)["Body"].read()
+
+            m = KEY_PATTERN.search(key)
+            if not m:
+                logger.warning("Skip %s: cannot parse topic/partition/offset from key", key)
+                stats["skipped_invalid"] += 1
+                continue
+            topic, partition, offset = m["topic"], int(m["partition"]), int(m["offset"])
+
+            # Chỉ event sai schema mới được bỏ qua.
+            try:
+                event = deserialize_event(body)
+                table, row = self._build_row(event, topic, partition, offset)
+            except Exception as exc:  # noqa: BLE001 - mọi lỗi parse/validate = event không hợp lệ
+                logger.warning("Skip invalid event %s: %s", key, exc)
+                stats["skipped_invalid"] += 1
+                continue
+
+            batches[table].append(row)
+
+        # Lỗi ClickHouse không bắt -> job fail.
+        if batches["orders"]:
+            self.ch_client.insert("orders", batches["orders"], column_names=ORDER_COLUMNS)
+            stats["orders"] = len(batches["orders"])
+        if batches["product_views"]:
+            self.ch_client.insert(
+                "product_views", batches["product_views"], column_names=PRODUCT_VIEW_COLUMNS
+            )
+            stats["product_views"] = len(batches["product_views"])
+
+        logger.info("Load finished: %s", stats)
+        return stats
 
 
 def main():
